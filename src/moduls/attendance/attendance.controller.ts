@@ -655,6 +655,9 @@ export async function getMyStaffMonthlyAttendance(req: Request, res: Response) {
         status: AttendanceStatus;
         punchInAt: Date | null;
         punchOutAt: Date | null;
+        punchInMethod: string | null;
+        punchOutMethod: string | null;
+        notes: string | null;
       }
     >();
     for (const row of records) {
@@ -662,6 +665,9 @@ export async function getMyStaffMonthlyAttendance(req: Request, res: Response) {
         status: row.status ?? "PRESENT",
         punchInAt: row.punchInAt,
         punchOutAt: row.punchOutAt,
+        punchInMethod: row.punchInMethod ?? null,
+        punchOutMethod: row.punchOutMethod ?? null,
+        notes: row.notes ?? null,
       });
     }
 
@@ -671,6 +677,9 @@ export async function getMyStaffMonthlyAttendance(req: Request, res: Response) {
         status: AttendanceStatus;
         punchInAt: string | null;
         punchOutAt: string | null;
+        punchInMethod: string | null;
+        punchOutMethod: string | null;
+        notes: string | null;
       } | null
     > = {};
     for (const day of days) {
@@ -681,9 +690,17 @@ export async function getMyStaffMonthlyAttendance(req: Request, res: Response) {
             status: hit.status,
             punchInAt: hit.punchInAt ? hit.punchInAt.toISOString() : null,
             punchOutAt: hit.punchOutAt ? hit.punchOutAt.toISOString() : null,
+            punchInMethod: hit.punchInMethod,
+            punchOutMethod: hit.punchOutMethod,
+            notes: hit.notes,
           }
         : null;
     }
+
+    const school = await prisma.school.findUnique({
+      where: { id: schoolId },
+      select: { staffWorkStartTime: true, staffWorkEndTime: true },
+    });
 
     res.json({
       year,
@@ -691,6 +708,16 @@ export async function getMyStaffMonthlyAttendance(req: Request, res: Response) {
       daysInMonth,
       days,
       holidays: await listHolidayKeysForMonth(schoolId, year, month),
+      workStartTime:
+        staff.expectedPunchInTime ??
+        school?.staffWorkStartTime ??
+        DEFAULT_STAFF_WORK_START,
+      workEndTime:
+        staff.expectedPunchOutTime ??
+        school?.staffWorkEndTime ??
+        DEFAULT_STAFF_WORK_END,
+      expectedPunchInTime: staff.expectedPunchInTime ?? null,
+      expectedPunchOutTime: staff.expectedPunchOutTime ?? null,
       staff: {
         staffProfileId: staff.id,
         employeeCode: staff.employeeCode,
@@ -917,8 +944,16 @@ export async function getStaffAttendanceRange(req: Request, res: Response) {
       from: utcDayKey(from),
       to: utcDayKey(to),
       holidays: holidayKeys,
-      workStartTime: school?.staffWorkStartTime ?? DEFAULT_STAFF_WORK_START,
-      workEndTime: school?.staffWorkEndTime ?? DEFAULT_STAFF_WORK_END,
+      workStartTime:
+        staff.expectedPunchInTime ??
+        school?.staffWorkStartTime ??
+        DEFAULT_STAFF_WORK_START,
+      workEndTime:
+        staff.expectedPunchOutTime ??
+        school?.staffWorkEndTime ??
+        DEFAULT_STAFF_WORK_END,
+      expectedPunchInTime: staff.expectedPunchInTime ?? null,
+      expectedPunchOutTime: staff.expectedPunchOutTime ?? null,
       staffOptions: staffOptions.map((option) => ({
         staffProfileId: option.id,
         employeeCode: option.employeeCode,
