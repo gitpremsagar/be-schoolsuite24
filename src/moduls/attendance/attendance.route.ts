@@ -13,7 +13,7 @@ import {
   getMyStaffMonthlyAttendance,
   getMyStudentAttendance,
   getStaffMonthlyAttendance,
-  getStaffMonthlyDetail,
+  getStaffAttendanceRange,
   getStaffPunchQr,
   listStaffAttendance,
   punchIn,
@@ -63,9 +63,9 @@ router.get(
   getStaffMonthlyAttendance,
 );
 router.get(
-  "/staff/:staffProfileId/month",
+  "/staff/:staffProfileId/range",
   requireRoles("ADMIN"),
-  getStaffMonthlyDetail,
+  getStaffAttendanceRange,
 );
 router.post(
   "/staff/month",

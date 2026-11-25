@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { prisma } from "../../lib/prisma.js";
 import { config } from "../../lib/config.js";
-import { toUtcDay, utcDayKey, utcMonthRange } from "../../lib/dates.js";
-import { listHolidayKeysForMonth } from "../../lib/holidays.js";
+import { toUtcDay, utcDayKey, utcMonthRange, addDays } from "../../lib/dates.js";
+import { listHolidayKeysForMonth, listHolidayKeysForRange } from "../../lib/holidays.js";
 import { formatClassLabel } from "../../lib/class-levels.js";
 import { badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { getAuthUser, requireSchoolId } from "../../middleware/auth.js";
@@ -688,8 +688,33 @@ export async function getStaffMonthlyAttendance(req, res) {
         handleControllerError(res, error, "Failed to load staff monthly attendance");
     }
 }
-/** Full-month attendance detail for one staff member. */
-export async function getStaffMonthlyDetail(req, res) {
+/** Parse an inclusive from/to day range from the query string. */
+function parseDayRange(req) {
+    const fromStr = typeof req.query.from === "string" ? req.query.from : "";
+    const toStr = typeof req.query.to === "string" ? req.query.to : "";
+    if (!fromStr || !toStr) {
+        throw badRequest("from and to are required");
+    }
+    let from;
+    let to;
+    try {
+        from = toUtcDay(fromStr);
+        to = toUtcDay(toStr);
+    }
+    catch {
+        throw badRequest("from and to must be valid dates");
+    }
+    if (from.getTime() > to.getTime()) {
+        throw badRequest("from must be before or equal to to");
+    }
+    const dayCount = Math.floor((to.getTime() - from.getTime()) / 86400000) + 1;
+    if (dayCount > 366) {
+        throw badRequest("Date range cannot exceed 366 days");
+    }
+    return { from, to };
+}
+/** Attendance detail for one staff member across an inclusive date range. */
+export async function getStaffAttendanceRange(req, res) {
     try {
         const schoolId = requireSchoolId(req);
         const rawStaffId = req.params.staffProfileId;
@@ -699,7 +724,7 @@ export async function getStaffMonthlyDetail(req, res) {
         if (!staffProfileId) {
             throw badRequest("staffProfileId is required");
         }
-        const { year, month } = parseYearMonth(req);
+        const { from, to } = parseDayRange(req);
         const staff = await prisma.staffProfile.findFirst({
             where: { id: staffProfileId, schoolId },
             include: {
@@ -709,13 +734,12 @@ export async function getStaffMonthlyDetail(req, res) {
         if (!staff) {
             throw notFound("Staff member not found");
         }
-        const { start, end, daysInMonth } = utcMonthRange(year, month);
         const records = await prisma.staffAttendance.findMany({
-            where: { schoolId, staffProfileId, date: { gte: start, lte: end } },
+            where: { schoolId, staffProfileId, date: { gte: from, lte: to } },
             orderBy: { date: "asc" },
         });
         const byDay = new Map(records.map((row) => [utcDayKey(row.date), row]));
-        const holidayKeys = await listHolidayKeysForMonth(schoolId, year, month);
+        const holidayKeys = await listHolidayKeysForRange(schoolId, from, to);
         const holidaySet = new Set(holidayKeys);
         const school = await prisma.school.findUnique({
             where: { id: schoolId },
@@ -726,13 +750,14 @@ export async function getStaffMonthlyDetail(req, res) {
             include: { user: { select: { name: true } } },
             orderBy: { employeeCode: "asc" },
         });
-        const days = Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => {
-            const key = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+        const days = [];
+        for (let cursor = from; cursor.getTime() <= to.getTime(); cursor = addDays(cursor, 1)) {
+            const key = utcDayKey(cursor);
             const hit = byDay.get(key);
-            return {
+            days.push({
                 date: key,
-                day,
-                weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(),
+                day: cursor.getUTCDate(),
+                weekday: cursor.getUTCDay(),
                 isHoliday: holidaySet.has(key),
                 status: hit?.status ?? null,
                 punchInAt: hit?.punchInAt ? hit.punchInAt.toISOString() : null,
@@ -740,12 +765,11 @@ export async function getStaffMonthlyDetail(req, res) {
                 punchInMethod: hit?.punchInMethod ?? null,
                 punchOutMethod: hit?.punchOutMethod ?? null,
                 notes: hit?.notes ?? null,
-            };
-        });
+            });
+        }
         res.json({
-            year,
-            month,
-            daysInMonth,
+            from: utcDayKey(from),
+            to: utcDayKey(to),
             holidays: holidayKeys,
             workStartTime: school?.staffWorkStartTime ?? DEFAULT_STAFF_WORK_START,
             workEndTime: school?.staffWorkEndTime ?? DEFAULT_STAFF_WORK_END,

@@ -1,5 +1,5 @@
 import { prisma } from "./prisma.js";
-import { toUtcDay, utcDayKey, utcMonthRange, } from "./dates.js";
+import { addDays, toUtcDay, utcDayKey, utcMonthRange, } from "./dates.js";
 export function isUtcSunday(date) {
     return date.getUTCDay() === 0;
 }
@@ -34,6 +34,20 @@ export async function listHolidayKeysForMonth(schoolId, year, month) {
     const sundays = listSundaysInMonth(year, month);
     const declared = await listDeclaredHolidayKeys(schoolId, year, month);
     const set = new Set([...sundays, ...declared.keys()]);
+    return [...set].sort();
+}
+/** Sundays ∪ declared holiday date keys for an inclusive date range. */
+export async function listHolidayKeysForRange(schoolId, startDate, endDate) {
+    const start = toUtcDay(startDate);
+    const end = toUtcDay(endDate);
+    const rows = await prisma.schoolHoliday.findMany({
+        where: { schoolId, date: { gte: start, lte: end } },
+    });
+    const set = new Set(rows.map((row) => utcDayKey(row.date)));
+    for (let d = start; d.getTime() <= end.getTime(); d = addDays(d, 1)) {
+        if (isUtcSunday(d))
+            set.add(utcDayKey(d));
+    }
     return [...set].sort();
 }
 export async function isSchoolHolidayDate(schoolId, dateInput) {
