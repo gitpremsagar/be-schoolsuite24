@@ -196,6 +196,7 @@ export async function getClassMonthlyAttendance(req: Request, res: Response) {
           rollNumber: e.rollNumber,
           name: e.studentProfile.user.name,
           email: e.studentProfile.user.email,
+          isCurrentlyStudying: e.studentProfile.isCurrentlyStudying,
           days: dayMarks,
         };
       }),
