@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "../../lib/prisma.js";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors.js";
@@ -5,6 +6,44 @@ import { getAuthUser, requireSchoolId } from "../../middleware/auth.js";
 import { handleControllerError } from "../auth/auth.controller.js";
 import { bumpTokenVersion } from "../auth/token-version.js";
 import { param } from "../../lib/params.js";
+export function newIdCardSecret() {
+    return randomBytes(24).toString("base64url");
+}
+export function buildIdCardQrPayload(secret) {
+    return `schoolsuite-staff-id:${secret}`;
+}
+function omitIdCardSecret(staff) {
+    const { idCardSecret: _secret, ...rest } = staff;
+    return rest;
+}
+export async function ensureStaffIdCardSecret(staff) {
+    if (staff.idCardSecret) {
+        return staff;
+    }
+    return prisma.staffProfile.update({
+        where: { id: staff.id },
+        data: {
+            idCardSecret: newIdCardSecret(),
+            idCardRotatedAt: new Date(),
+        },
+    });
+}
+async function serializeIdCard(staff) {
+    const withSecret = await ensureStaffIdCardSecret(staff);
+    return {
+        staffProfileId: withSecret.id,
+        name: staff.user.name,
+        phone: staff.user.phone,
+        employeeCode: withSecret.employeeCode,
+        staffType: withSecret.staffType,
+        designation: withSecret.designation,
+        department: withSecret.department,
+        isCurrentlyWorking: withSecret.isCurrentlyWorking,
+        isActive: staff.user.isActive,
+        qrPayload: buildIdCardQrPayload(withSecret.idCardSecret),
+        rotatedAt: (withSecret.idCardRotatedAt ?? withSecret.createdAt).toISOString(),
+    };
+}
 const TIME_HH_MM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 function parseOptionalTime(value, fieldName) {
     if (value === undefined || value === null || value === "") {
@@ -56,7 +95,7 @@ export async function listStaff(req, res) {
             include: staffInclude,
             orderBy: { createdAt: "desc" },
         });
-        res.json({ staff });
+        res.json({ staff: staff.map((row) => omitIdCardSecret(row)) });
     }
     catch (error) {
         handleControllerError(res, error, "Failed to list staff");
@@ -114,6 +153,8 @@ export async function createStaff(req, res) {
                     leavingDate: currentlyWorking || !leavingDate ? null : new Date(leavingDate),
                     expectedPunchInTime: punchInTime,
                     expectedPunchOutTime: punchOutTime,
+                    idCardSecret: newIdCardSecret(),
+                    idCardRotatedAt: new Date(),
                 },
             });
             return { user, profile };
@@ -121,7 +162,7 @@ export async function createStaff(req, res) {
         const { password: _p, ...safeUser } = result.user;
         res.status(201).json({
             staff: {
-                ...result.profile,
+                ...omitIdCardSecret(result.profile),
                 user: safeUser,
             },
         });
@@ -141,7 +182,7 @@ export async function getStaff(req, res) {
         if (!staff) {
             throw notFound("Staff not found");
         }
-        res.json({ staff });
+        res.json({ staff: omitIdCardSecret(staff) });
     }
     catch (error) {
         handleControllerError(res, error, "Failed to fetch staff");
@@ -282,7 +323,7 @@ export async function updateStaff(req, res) {
         if (hashedPassword) {
             await bumpTokenVersion(existing.userId);
         }
-        res.json({ staff: result });
+        res.json({ staff: omitIdCardSecret(result) });
     }
     catch (error) {
         handleControllerError(res, error, "Failed to update staff");
@@ -407,10 +448,101 @@ export async function getMyStaffProfile(req, res) {
         if (!profile) {
             throw notFound("Staff profile not found");
         }
-        res.json({ staff: profile });
+        res.json({ staff: omitIdCardSecret(profile) });
     }
     catch (error) {
         handleControllerError(res, error, "Failed to fetch staff profile");
+    }
+}
+export async function listStaffIdCards(req, res) {
+    try {
+        const schoolId = requireSchoolId(req);
+        const [school, staff] = await Promise.all([
+            prisma.school.findUnique({
+                where: { id: schoolId },
+                select: { name: true, logoUrl: true },
+            }),
+            prisma.staffProfile.findMany({
+                where: { schoolId },
+                include: {
+                    user: { select: { name: true, phone: true, isActive: true } },
+                },
+                orderBy: { employeeCode: "asc" },
+            }),
+        ]);
+        const cards = [];
+        for (const row of staff) {
+            cards.push(await serializeIdCard(row));
+        }
+        res.json({
+            school: {
+                name: school?.name ?? "",
+                logoUrl: school?.logoUrl ?? null,
+            },
+            cards,
+        });
+    }
+    catch (error) {
+        handleControllerError(res, error, "Failed to load staff ID cards");
+    }
+}
+export async function getStaffIdCard(req, res) {
+    try {
+        const schoolId = requireSchoolId(req);
+        const id = param(req, "id");
+        const [school, staff] = await Promise.all([
+            prisma.school.findUnique({
+                where: { id: schoolId },
+                select: { name: true, logoUrl: true },
+            }),
+            prisma.staffProfile.findFirst({
+                where: { id, schoolId },
+                include: {
+                    user: { select: { name: true, phone: true, isActive: true } },
+                },
+            }),
+        ]);
+        if (!staff) {
+            throw notFound("Staff not found");
+        }
+        res.json({
+            school: {
+                name: school?.name ?? "",
+                logoUrl: school?.logoUrl ?? null,
+            },
+            card: await serializeIdCard(staff),
+        });
+    }
+    catch (error) {
+        handleControllerError(res, error, "Failed to load the staff ID card");
+    }
+}
+export async function rotateStaffIdCard(req, res) {
+    try {
+        const schoolId = requireSchoolId(req);
+        const id = param(req, "id");
+        const staff = await prisma.staffProfile.findFirst({
+            where: { id, schoolId },
+            include: {
+                user: { select: { name: true, phone: true, isActive: true } },
+            },
+        });
+        if (!staff) {
+            throw notFound("Staff not found");
+        }
+        const updated = await prisma.staffProfile.update({
+            where: { id: staff.id },
+            data: {
+                idCardSecret: newIdCardSecret(),
+                idCardRotatedAt: new Date(),
+            },
+        });
+        res.json({
+            card: await serializeIdCard({ ...staff, ...updated }),
+        });
+    }
+    catch (error) {
+        handleControllerError(res, error, "Failed to regenerate the staff ID card");
     }
 }
 //# sourceMappingURL=staff.controller.js.map

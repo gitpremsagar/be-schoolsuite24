@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth, requireActiveSubscription, requireRoles, requireSchoolAccess, } from "../../middleware/auth.js";
-import { correctStaffAttendance, getClassAttendance, getClassMonthlyAttendance, getMyStaffAttendanceToday, getMyStaffMonthlyAttendance, getMyStudentAttendance, getStaffMonthlyAttendance, getStaffAttendanceRange, getStaffPunchQr, listStaffAttendance, punchIn, punchOut, qrPunch, rotateStaffPunchQr, upsertStaffDayAttendance, upsertStaffMonthlyAttendance, upsertStudentAttendance, upsertStudentMonthlyAttendance, } from "./attendance.controller.js";
+import { correctStaffAttendance, getClassAttendance, getClassMonthlyAttendance, getMyStaffAttendanceToday, getMyStaffMonthlyAttendance, getMyStudentAttendance, getStaffMonthlyAttendance, getStaffAttendanceRange, getStaffPunchQr, idCardPunch, listStaffAttendance, punchIn, punchOut, qrPunch, rotateStaffPunchQr, upsertStaffDayAttendance, upsertStaffMonthlyAttendance, upsertStudentAttendance, upsertStudentMonthlyAttendance, } from "./attendance.controller.js";
 const router = Router();
 router.use(requireAuth, requireSchoolAccess, requireActiveSubscription);
 router.get("/students/month", requireRoles("ADMIN", "TEACHER"), getClassMonthlyAttendance);
@@ -19,6 +19,7 @@ router.post("/staff/punch-out", requireRoles("ADMIN", "TEACHER", "EMPLOYEE"), pu
 router.get("/staff/qr", requireRoles("ADMIN"), getStaffPunchQr);
 router.post("/staff/qr/rotate", requireRoles("ADMIN"), rotateStaffPunchQr);
 router.post("/staff/qr-punch", requireRoles("ADMIN", "TEACHER", "EMPLOYEE"), qrPunch);
+router.post("/staff/id-card-punch", requireRoles("ADMIN"), idCardPunch);
 router.get("/staff", requireRoles("ADMIN"), listStaffAttendance);
 router.post("/staff/correct", requireRoles("ADMIN"), correctStaffAttendance);
 export default router;

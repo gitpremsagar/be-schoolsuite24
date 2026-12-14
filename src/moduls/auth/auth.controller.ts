@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import { prisma } from "../../lib/prisma.js";
@@ -121,6 +122,8 @@ export async function register(req: Request, res: Response) {
           staffType: "ADMIN",
           employeeCode: "ADMIN-001",
           designation: "School Admin",
+          idCardSecret: randomBytes(24).toString("base64url"),
+          idCardRotatedAt: new Date(),
         },
       });
 
@@ -257,8 +260,15 @@ export async function me(req: Request, res: Response) {
       return;
     }
 
-    const { password: _password, ...safe } = user;
-    res.json({ user: safe });
+    const { password: _password, staffProfile, ...safe } = user;
+    res.json({
+      user: {
+        ...safe,
+        staffProfile: staffProfile
+          ? (({ idCardSecret: _secret, ...profile }) => profile)(staffProfile)
+          : null,
+      },
+    });
   } catch (error) {
     handleControllerError(res, error, "Failed to fetch current user");
   }

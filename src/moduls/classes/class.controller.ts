@@ -15,6 +15,7 @@ const classSubjectsInclude = {
     include: {
       subject: true,
       staffProfile: {
+        omit: { idCardSecret: true },
         include: {
           user: { select: { id: true, name: true, email: true } },
         },
@@ -132,6 +133,7 @@ export async function listClasses(req: Request, res: Response) {
         teachers: {
           include: {
             staffProfile: {
+              omit: { idCardSecret: true },
               include: {
                 user: { select: { id: true, name: true, email: true } },
               },
@@ -164,6 +166,7 @@ export async function getClass(req: Request, res: Response) {
         teachers: {
           include: {
             staffProfile: {
+              omit: { idCardSecret: true },
               include: {
                 user: { select: { id: true, name: true, email: true } },
               },

@@ -30,6 +30,7 @@ enum PunchMethod {
   MANUAL
   QR
   ADMIN
+  ID_CARD
 }
 
 enum SubscriptionStatus {
@@ -499,6 +500,9 @@ model StaffProfile {
   dateOfBirth         DateTime?
   address             String?
   emergencyContact    String?
+  /// Secret encoded in this staff member's ID-card QR, scanned by an admin.
+  idCardSecret        String?   @unique
+  idCardRotatedAt     DateTime?
 
   user             User              @relation(fields: [userId], references: [id])
   school           School            @relation(fields: [schoolId], references: [id])

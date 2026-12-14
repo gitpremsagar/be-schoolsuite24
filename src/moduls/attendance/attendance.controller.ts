@@ -438,6 +438,7 @@ async function createPunchIn(
   staff: StaffProfile,
   schoolId: string,
   method: PunchMethod,
+  markedById?: string,
 ) {
   const date = toUtcDay(new Date());
   const existing = await findTodayStaffAttendance(staff.id, date);
@@ -453,11 +454,16 @@ async function createPunchIn(
       status: "PRESENT",
       punchInAt: new Date(),
       punchInMethod: method,
+      ...(markedById ? { markedById } : {}),
     },
   });
 }
 
-async function applyPunchOut(staff: StaffProfile, method: PunchMethod) {
+async function applyPunchOut(
+  staff: StaffProfile,
+  method: PunchMethod,
+  markedById?: string,
+) {
   const date = toUtcDay(new Date());
   const existing = await findTodayStaffAttendance(staff.id, date);
   if (!existing) {
@@ -472,7 +478,11 @@ async function applyPunchOut(staff: StaffProfile, method: PunchMethod) {
 
   return prisma.staffAttendance.update({
     where: { id: existing.id },
-    data: { punchOutAt: new Date(), punchOutMethod: method },
+    data: {
+      punchOutAt: new Date(),
+      punchOutMethod: method,
+      ...(markedById ? { markedById } : {}),
+    },
   });
 }
 
@@ -596,6 +606,84 @@ export async function qrPunch(req: Request, res: Response) {
     res.json({ action: "PUNCH_OUT", attendance: record });
   } catch (error) {
     handleControllerError(res, error, "Failed to record the QR punch");
+  }
+}
+
+function parseIdCardSecret(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  const prefix = "schoolsuite-staff-id:";
+  if (value.startsWith(prefix)) {
+    const secret = value.slice(prefix.length).trim();
+    return secret || null;
+  }
+  if (value.includes("://") || value.includes("token=") || /\s/.test(value)) {
+    return null;
+  }
+  return value;
+}
+
+/**
+ * Admin scans a staff ID-card QR to punch that staff member in or out.
+ * First scan of the day punches in; the next scan punches out.
+ */
+export async function idCardPunch(req: Request, res: Response) {
+  try {
+    const auth = getAuthUser(req);
+    const schoolId = requireSchoolId(req);
+    const { token } = (req.body ?? {}) as { token?: unknown };
+    if (typeof token !== "string" || !token.trim()) {
+      throw badRequest("token is required");
+    }
+
+    const secret = parseIdCardSecret(token);
+    if (!secret) {
+      throw badRequest("This QR code is not a staff ID card");
+    }
+
+    const staff = await prisma.staffProfile.findFirst({
+      where: { idCardSecret: secret, schoolId },
+      include: {
+        user: { select: { id: true, name: true, isActive: true, role: true } },
+      },
+    });
+    if (!staff) {
+      throw badRequest("This ID card is not valid for your school");
+    }
+    if (!staff.user.isActive || !staff.isCurrentlyWorking) {
+      throw badRequest("This staff member is not currently working");
+    }
+
+    const date = toUtcDay(new Date());
+    const existing = await findTodayStaffAttendance(staff.id, date);
+    const staffSummary = {
+      staffProfileId: staff.id,
+      name: staff.user.name,
+      employeeCode: staff.employeeCode,
+      staffType: staff.staffType,
+    };
+
+    if (!existing) {
+      const record = await createPunchIn(staff, schoolId, "ID_CARD", auth.userId);
+      res.status(201).json({
+        action: "PUNCH_IN",
+        attendance: record,
+        staff: staffSummary,
+      });
+      return;
+    }
+    if (existing.punchOutAt) {
+      throw badRequest("This staff member has already punched in and out today");
+    }
+
+    const record = await applyPunchOut(staff, "ID_CARD", auth.userId);
+    res.json({
+      action: "PUNCH_OUT",
+      attendance: record,
+      staff: staffSummary,
+    });
+  } catch (error) {
+    handleControllerError(res, error, "Failed to record the ID card punch");
   }
 }
 
@@ -755,6 +843,7 @@ export async function listStaffAttendance(req: Request, res: Response) {
       },
       include: {
         staffProfile: {
+          omit: { idCardSecret: true },
           include: {
             user: { select: { id: true, name: true, email: true, role: true } },
           },
