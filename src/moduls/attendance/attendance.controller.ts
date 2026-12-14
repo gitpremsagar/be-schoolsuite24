@@ -25,6 +25,13 @@ function parseYearMonth(req: Request): { year: number; month: number } {
 /** Fallback staff work window when the school has not configured one. */
 const DEFAULT_STAFF_WORK_START = "09:00";
 const DEFAULT_STAFF_WORK_END = "17:00";
+const MIN_PUNCH_GAP_MS = 5 * 60 * 1000;
+
+function assertMinPunchGap(punchIn: Date, punchOut: Date) {
+  if (punchOut.getTime() - punchIn.getTime() < MIN_PUNCH_GAP_MS) {
+    throw badRequest("Punch out must be at least 5 minutes after punch in");
+  }
+}
 
 export async function getClassAttendance(req: Request, res: Response) {
   try {
@@ -475,6 +482,7 @@ async function applyPunchOut(
   if (existing.punchOutAt) {
     throw badRequest("Already punched out today");
   }
+  assertMinPunchGap(existing.punchInAt, new Date());
 
   return prisma.staffAttendance.update({
     where: { id: existing.id },
@@ -1158,6 +1166,7 @@ export async function upsertStaffMonthlyAttendance(
           if (punchOut.getTime() < punchIn.getTime()) {
             throw badRequest("punchOutAt must be after punchInAt");
           }
+          assertMinPunchGap(punchIn, punchOut);
         }
       }
     }
@@ -1382,6 +1391,7 @@ export async function upsertStaffDayAttendance(req: Request, res: Response) {
       if (punchOut.getTime() < punchIn.getTime()) {
         throw badRequest("punchOutAt must be after punchInAt");
       }
+      assertMinPunchGap(punchIn, punchOut);
     }
 
     const record = await prisma.staffAttendance.upsert({
