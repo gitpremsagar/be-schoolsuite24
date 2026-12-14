@@ -193,7 +193,7 @@ export async function updateStaff(req, res) {
         const schoolId = requireSchoolId(req);
         const auth = getAuthUser(req);
         const id = param(req, "id");
-        const { email, password, adminPassword, name, phone, staffType, employeeCode, designation, department, joiningDate, leavingDate, isCurrentlyWorking, expectedPunchInTime, expectedPunchOutTime, isActive, } = req.body;
+        const { email, password, adminPassword, name, phone, staffType, employeeCode, designation, department, joiningDate, leavingDate, isCurrentlyWorking, expectedPunchInTime, expectedPunchOutTime, isActive, canScanStaffIdCards, } = req.body;
         const existing = await prisma.staffProfile.findFirst({
             where: { id, schoolId },
             include: {
@@ -315,6 +315,9 @@ export async function updateStaff(req, res) {
                         : {}),
                     ...(punchOutTime !== undefined
                         ? { expectedPunchOutTime: punchOutTime }
+                        : {}),
+                    ...(typeof canScanStaffIdCards === "boolean"
+                        ? { canScanStaffIdCards }
                         : {}),
                 },
                 include: staffInclude,
@@ -515,6 +518,31 @@ export async function getStaffIdCard(req, res) {
     }
     catch (error) {
         handleControllerError(res, error, "Failed to load the staff ID card");
+    }
+}
+export async function setStaffIdCardScanAccess(req, res) {
+    try {
+        const schoolId = requireSchoolId(req);
+        const id = param(req, "id");
+        const { canScanStaffIdCards } = (req.body ?? {});
+        if (typeof canScanStaffIdCards !== "boolean") {
+            throw badRequest("canScanStaffIdCards must be true or false");
+        }
+        const staff = await prisma.staffProfile.findFirst({
+            where: { id, schoolId },
+        });
+        if (!staff) {
+            throw notFound("Staff not found");
+        }
+        const updated = await prisma.staffProfile.update({
+            where: { id: staff.id },
+            data: { canScanStaffIdCards },
+            include: staffInclude,
+        });
+        res.json({ staff: omitIdCardSecret(updated) });
+    }
+    catch (error) {
+        handleControllerError(res, error, "Failed to update ID card scanning access");
     }
 }
 export async function rotateStaffIdCard(req, res) {

@@ -503,6 +503,8 @@ model StaffProfile {
   /// Secret encoded in this staff member's ID-card QR, scanned by an admin.
   idCardSecret        String?   @unique
   idCardRotatedAt     DateTime?
+  /// When true, this staff member may scan other staff ID cards to punch them.
+  canScanStaffIdCards Boolean   @default(false)
 
   user             User              @relation(fields: [userId], references: [id])
   school           School            @relation(fields: [schoolId], references: [id])

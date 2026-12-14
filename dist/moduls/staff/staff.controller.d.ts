@@ -22,6 +22,7 @@ export declare function ensureStaffIdCardSecret(staff: StaffProfile): Promise<{
     emergencyContact: string | null;
     idCardSecret: string | null;
     idCardRotatedAt: Date | null;
+    canScanStaffIdCards: boolean;
 }>;
 export declare function listStaff(req: Request, res: Response): Promise<void>;
 export declare function createStaff(req: Request, res: Response): Promise<void>;
@@ -33,5 +34,6 @@ export declare function purgeStaff(req: Request, res: Response): Promise<void>;
 export declare function getMyStaffProfile(req: Request, res: Response): Promise<void>;
 export declare function listStaffIdCards(req: Request, res: Response): Promise<void>;
 export declare function getStaffIdCard(req: Request, res: Response): Promise<void>;
+export declare function setStaffIdCardScanAccess(req: Request, res: Response): Promise<void>;
 export declare function rotateStaffIdCard(req: Request, res: Response): Promise<void>;
 //# sourceMappingURL=staff.controller.d.ts.map

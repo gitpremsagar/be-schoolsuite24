@@ -623,14 +623,47 @@ function parseIdCardSecret(raw: string): string | null {
   return value;
 }
 
+async function requireIdCardScanner(req: Request, schoolId: string) {
+  const auth = getAuthUser(req);
+  if (auth.role === "ADMIN") {
+    return auth;
+  }
+
+  const scanner = await prisma.staffProfile.findUnique({
+    where: { userId: auth.userId },
+    include: { user: { select: { isActive: true } } },
+  });
+  if (
+    !scanner ||
+    scanner.schoolId !== schoolId ||
+    !scanner.canScanStaffIdCards ||
+    !scanner.user.isActive ||
+    !scanner.isCurrentlyWorking
+  ) {
+    throw forbidden("You are not allowed to scan staff ID cards");
+  }
+
+  const today = await findTodayStaffAttendance(scanner.id, toUtcDay(new Date()));
+  if (
+    !today ||
+    today.status !== "PRESENT" ||
+    !today.punchInAt ||
+    today.punchOutAt
+  ) {
+    throw badRequest("Punch in yourself before scanning other staff");
+  }
+
+  return auth;
+}
+
 /**
- * Admin scans a staff ID-card QR to punch that staff member in or out.
- * First scan of the day punches in; the next scan punches out.
+ * Admin or a delegated staff member scans a staff ID-card QR to punch that
+ * staff member in or out. First scan of the day punches in; the next punches out.
  */
 export async function idCardPunch(req: Request, res: Response) {
   try {
-    const auth = getAuthUser(req);
     const schoolId = requireSchoolId(req);
+    const auth = await requireIdCardScanner(req, schoolId);
     const { token } = (req.body ?? {}) as { token?: unknown };
     if (typeof token !== "string" || !token.trim()) {
       throw badRequest("token is required");
@@ -652,6 +685,9 @@ export async function idCardPunch(req: Request, res: Response) {
     }
     if (!staff.user.isActive || !staff.isCurrentlyWorking) {
       throw badRequest("This staff member is not currently working");
+    }
+    if (staff.userId === auth.userId) {
+      throw badRequest("You cannot scan your own ID card");
     }
 
     const date = toUtcDay(new Date());

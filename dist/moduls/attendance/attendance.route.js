@@ -19,7 +19,7 @@ router.post("/staff/punch-out", requireRoles("ADMIN", "TEACHER", "EMPLOYEE"), pu
 router.get("/staff/qr", requireRoles("ADMIN"), getStaffPunchQr);
 router.post("/staff/qr/rotate", requireRoles("ADMIN"), rotateStaffPunchQr);
 router.post("/staff/qr-punch", requireRoles("ADMIN", "TEACHER", "EMPLOYEE"), qrPunch);
-router.post("/staff/id-card-punch", requireRoles("ADMIN"), idCardPunch);
+router.post("/staff/id-card-punch", requireRoles("ADMIN", "TEACHER", "EMPLOYEE"), idCardPunch);
 router.get("/staff", requireRoles("ADMIN"), listStaffAttendance);
 router.post("/staff/correct", requireRoles("ADMIN"), correctStaffAttendance);
 export default router;

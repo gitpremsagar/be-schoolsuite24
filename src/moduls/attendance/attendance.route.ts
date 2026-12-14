@@ -100,7 +100,11 @@ router.post(
   requireRoles("ADMIN", "TEACHER", "EMPLOYEE"),
   qrPunch,
 );
-router.post("/staff/id-card-punch", requireRoles("ADMIN"), idCardPunch);
+router.post(
+  "/staff/id-card-punch",
+  requireRoles("ADMIN", "TEACHER", "EMPLOYEE"),
+  idCardPunch,
+);
 router.get("/staff", requireRoles("ADMIN"), listStaffAttendance);
 router.post("/staff/correct", requireRoles("ADMIN"), correctStaffAttendance);
 

@@ -17,8 +17,8 @@ export declare function rotateStaffPunchQr(req: Request, res: Response): Promise
  */
 export declare function qrPunch(req: Request, res: Response): Promise<void>;
 /**
- * Admin scans a staff ID-card QR to punch that staff member in or out.
- * First scan of the day punches in; the next scan punches out.
+ * Admin or a delegated staff member scans a staff ID-card QR to punch that
+ * staff member in or out. First scan of the day punches in; the next punches out.
  */
 export declare function idCardPunch(req: Request, res: Response): Promise<void>;
 export declare function getMyStaffAttendanceToday(req: Request, res: Response): Promise<void>;

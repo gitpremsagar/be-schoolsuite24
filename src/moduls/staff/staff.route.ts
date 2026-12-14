@@ -15,6 +15,7 @@ import {
   listStaffIdCards,
   purgeStaff,
   rotateStaffIdCard,
+  setStaffIdCardScanAccess,
   updateStaff,
 } from "./staff.controller.js";
 
@@ -32,6 +33,11 @@ router.post("/", requireRoles("ADMIN"), createStaff);
 router.get("/id-cards", requireRoles("ADMIN"), listStaffIdCards);
 router.get("/:id/id-card", requireRoles("ADMIN"), getStaffIdCard);
 router.post("/:id/id-card/rotate", requireRoles("ADMIN"), rotateStaffIdCard);
+router.patch(
+  "/:id/id-card-scan",
+  requireRoles("ADMIN"),
+  setStaffIdCardScanAccess,
+);
 router.get("/:id", requireRoles("ADMIN"), getStaff);
 router.patch("/:id", requireRoles("ADMIN"), updateStaff);
 router.delete("/:id", requireRoles("ADMIN"), deleteStaff);
