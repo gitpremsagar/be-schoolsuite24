@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   requireAuth,
   requireActiveSubscription,
+  requirePermission,
   requireRoles,
   requireSchoolAccess,
 } from "../../middleware/auth.js";
@@ -28,27 +29,28 @@ import {
 } from "./attendance.controller.js";
 
 const router = Router();
+const attPerm = requirePermission("attendance");
 
 router.use(requireAuth, requireSchoolAccess, requireActiveSubscription);
 
 router.get(
   "/students/month",
-  requireRoles("ADMIN", "TEACHER"),
+  requireRoles("ADMIN", "TEACHER"), attPerm,
   getClassMonthlyAttendance,
 );
 router.post(
   "/students/month",
-  requireRoles("ADMIN", "TEACHER"),
+  requireRoles("ADMIN", "TEACHER"), attPerm,
   upsertStudentMonthlyAttendance,
 );
 router.get(
   "/students",
-  requireRoles("ADMIN", "TEACHER"),
+  requireRoles("ADMIN", "TEACHER"), attPerm,
   getClassAttendance,
 );
 router.post(
   "/students",
-  requireRoles("ADMIN", "TEACHER"),
+  requireRoles("ADMIN", "TEACHER"), attPerm,
   upsertStudentAttendance,
 );
 router.get("/students/me", requireRoles("STUDENT"), getMyStudentAttendance);
@@ -60,22 +62,22 @@ router.get(
 );
 router.get(
   "/staff/month",
-  requireRoles("ADMIN"),
+  requireRoles("ADMIN"), attPerm,
   getStaffMonthlyAttendance,
 );
 router.get(
   "/staff/:staffProfileId/range",
-  requireRoles("ADMIN"),
+  requireRoles("ADMIN"), attPerm,
   getStaffAttendanceRange,
 );
 router.post(
   "/staff/month",
-  requireRoles("ADMIN"),
+  requireRoles("ADMIN"), attPerm,
   upsertStaffMonthlyAttendance,
 );
 router.post(
   "/staff/day",
-  requireRoles("ADMIN"),
+  requireRoles("ADMIN"), attPerm,
   upsertStaffDayAttendance,
 );
 router.get(
@@ -93,8 +95,8 @@ router.post(
   requireRoles("ADMIN", "TEACHER", "EMPLOYEE"),
   punchOut,
 );
-router.get("/staff/qr", requireRoles("ADMIN"), getStaffPunchQr);
-router.post("/staff/qr/rotate", requireRoles("ADMIN"), rotateStaffPunchQr);
+router.get("/staff/qr", requireRoles("ADMIN"), attPerm, getStaffPunchQr);
+router.post("/staff/qr/rotate", requireRoles("ADMIN"), attPerm, rotateStaffPunchQr);
 router.post(
   "/staff/qr-punch",
   requireRoles("ADMIN", "TEACHER", "EMPLOYEE"),
@@ -105,7 +107,7 @@ router.post(
   requireRoles("ADMIN", "TEACHER", "EMPLOYEE"),
   idCardPunch,
 );
-router.get("/staff", requireRoles("ADMIN"), listStaffAttendance);
-router.post("/staff/correct", requireRoles("ADMIN"), correctStaffAttendance);
+router.get("/staff", requireRoles("ADMIN"), attPerm, listStaffAttendance);
+router.post("/staff/correct", requireRoles("ADMIN"), attPerm, correctStaffAttendance);
 
 export default router;

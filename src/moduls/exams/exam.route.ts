@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   requireAuth,
   requireActiveSubscription,
+  requirePermission,
   requireRoles,
   requireSchoolAccess,
 } from "../../middleware/auth.js";
@@ -27,6 +28,7 @@ router.get(
   listMyMarkSheets,
 );
 
+router.use(requirePermission("exams"));
 router.get("/", requireRoles("ADMIN", "TEACHER"), listExaminations);
 router.post("/", requireRoles("ADMIN", "TEACHER"), createExamination);
 router.get("/:id", requireRoles("ADMIN", "TEACHER"), getExamination);

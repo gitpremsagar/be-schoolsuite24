@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { randomInt } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "../../lib/prisma.js";
 import { AppError, badRequest, conflict, forbidden, notFound } from "../../lib/errors.js";
@@ -7,6 +8,7 @@ import { handleControllerError } from "../auth/auth.controller.js";
 import { bumpTokenVersion } from "../auth/token-version.js";
 import { param } from "../../lib/params.js";
 import { normalizeClassLevel } from "../../lib/class-levels.js";
+import { recordAudit } from "../../lib/audit.js";
 
 type StudentCreateInput = {
   email?: string;
@@ -46,7 +48,42 @@ function parseStudyingFlag(value: boolean | string | undefined): boolean {
   return true;
 }
 
-async function createOneStudent(schoolId: string, input: StudentCreateInput) {
+const TEMP_PASSWORD_ALPHABET =
+  "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function randomTempPassword(length = 12): string {
+  let out = "";
+  for (let i = 0; i < length; i += 1) {
+    out += TEMP_PASSWORD_ALPHABET[randomInt(TEMP_PASSWORD_ALPHABET.length)];
+  }
+  return out;
+}
+
+/** Login e-mail for students enrolled without one (parents are the usual account holders). */
+export function placeholderStudentEmail(
+  schoolId: string,
+  admissionNumber: string,
+): string {
+  const slug = admissionNumber.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  return `${slug}.${schoolId.slice(-8)}@students.schoolsuite.local`;
+}
+
+export async function createOneStudent(
+  schoolId: string,
+  rawInput: StudentCreateInput,
+  opts: { dryRun?: boolean } = {},
+) {
+  // Import files rarely carry student logins: fall back to a placeholder e-mail
+  // and a random password. Admins can set real credentials from the student page.
+  const input: StudentCreateInput = { ...rawInput };
+  if (input.admissionNumber?.trim()) {
+    if (!input.email?.trim()) {
+      input.email = placeholderStudentEmail(schoolId, input.admissionNumber);
+    }
+    if (!input.password) {
+      input.password = randomTempPassword();
+    }
+  }
   const {
     email,
     password,
@@ -151,6 +188,10 @@ async function createOneStudent(schoolId: string, input: StudentCreateInput) {
   });
   if (takenAdmission) {
     throw conflict("Admission number already in use");
+  }
+
+  if (opts.dryRun) {
+    return null;
   }
 
   const hashedPassword = await bcrypt.hash(password, 12);
@@ -287,12 +328,18 @@ export async function listStudents(req: Request, res: Response) {
 export async function createStudent(req: Request, res: Response) {
   try {
     const schoolId = requireSchoolId(req);
-    const result = await createOneStudent(
+    const result = (await createOneStudent(
       schoolId,
       req.body as StudentCreateInput,
-    );
+    ))!;
 
     const { password: _p, ...safeUser } = result.user;
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "student",
+      entityId: result.profile.id,
+      summary: `Student created: ${result.user.name} (${result.profile.admissionNumber})`,
+    });
     res.status(201).json({
       student: {
         ...result.profile,
@@ -308,10 +355,15 @@ export async function createStudent(req: Request, res: Response) {
 export async function bulkCreateStudents(req: Request, res: Response) {
   try {
     const schoolId = requireSchoolId(req);
-    const { students, rowOffset } = req.body as {
+    const { students, rowOffset, dryRun: dryRunBody } = req.body as {
       students?: unknown;
       rowOffset?: number;
+      dryRun?: boolean;
     };
+    // Validate every row without writing anything (import preview).
+    const dryRun = dryRunBody === true || req.query.dryRun === "1";
+    const seenAdmissions = new Set<string>();
+    const seenEmails = new Set<string>();
 
     if (!Array.isArray(students)) {
       throw badRequest("students must be an array");
@@ -344,7 +396,22 @@ export async function bulkCreateStudents(req: Request, res: Response) {
         typeof input.email === "string" ? input.email.trim() : undefined;
 
       try {
-        await createOneStudent(schoolId, input);
+        if (dryRun) {
+          const adm = input.admissionNumber?.trim().toLowerCase();
+          if (adm) {
+            if (seenAdmissions.has(adm)) {
+              throw conflict("Duplicate admission number in this file");
+            }
+            seenAdmissions.add(adm);
+          }
+          if (email) {
+            if (seenEmails.has(email.toLowerCase())) {
+              throw conflict("Duplicate email in this file");
+            }
+            seenEmails.add(email.toLowerCase());
+          }
+        }
+        await createOneStudent(schoolId, input, { dryRun });
         created += 1;
       } catch (error) {
         const message =
@@ -361,7 +428,14 @@ export async function bulkCreateStudents(req: Request, res: Response) {
       }
     }
 
-    res.status(201).json({ created, failed });
+    if (!dryRun) {
+      await recordAudit(req, {
+        action: "CREATE",
+        entity: "student",
+        summary: `Bulk import: ${created} students created, ${failed.length} failed`,
+      });
+    }
+    res.status(dryRun ? 200 : 201).json({ created, failed, dryRun });
   } catch (error) {
     handleControllerError(res, error, "Failed to bulk create students");
   }
@@ -684,6 +758,14 @@ export async function updateStudent(req: Request, res: Response) {
       await bumpTokenVersion(existing.userId);
     }
 
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "student",
+      entityId: id,
+      summary: `Student updated: ${existing.user.name}`,
+      meta: { fields: Object.keys(req.body as object).filter((k) => k !== "password") },
+    });
+
     res.json({
       student: {
         ...result.profile,
@@ -789,6 +871,12 @@ export async function purgeStudent(req: Request, res: Response) {
       await tx.user.delete({ where: { id: userId } });
     });
 
+    await recordAudit(req, {
+      action: "DELETE",
+      entity: "student",
+      entityId: id,
+      summary: `Student permanently deleted (admission ${existing.admissionNumber})`,
+    });
     res.json({ ok: true, permanent: true });
   } catch (error) {
     handleControllerError(res, error, "Failed to permanently delete student");

@@ -34,6 +34,8 @@ type PublicUser = {
   role: UserRole;
   schoolId: string | null;
   isActive: boolean;
+  /** Sub-admin permission keys. Empty means full access (for ADMIN). */
+  permissions: string[];
 };
 
 export function publicUser(user: User): PublicUser {
@@ -45,6 +47,7 @@ export function publicUser(user: User): PublicUser {
     role: user.role,
     schoolId: user.schoolId,
     isActive: user.isActive,
+    permissions: user.permissions ?? [],
   };
 }
 

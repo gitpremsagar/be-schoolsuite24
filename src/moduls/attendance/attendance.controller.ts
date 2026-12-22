@@ -9,6 +9,8 @@ import { formatClassLabel } from "../../lib/class-levels.js";
 import { badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { getAuthUser, requireSchoolId } from "../../middleware/auth.js";
 import { handleControllerError } from "../auth/auth.controller.js";
+import { notifyNewAbsences } from "../notifications/triggers.js";
+import { recordAudit } from "../../lib/audit.js";
 
 function parseYearMonth(req: Request): { year: number; month: number } {
   const year = Number(req.query.year);
@@ -305,6 +307,17 @@ export async function upsertStudentMonthlyAttendance(
       return;
     }
 
+    const previousRows = await prisma.studentAttendance.findMany({
+      where: {
+        studentProfileId: { in: [...new Set(writableRecords.map((r) => r.studentProfileId))] },
+        date: { in: [...new Set(writableRecords.map((r) => toUtcDay(r.date).getTime()))].map((t) => new Date(t)) },
+      },
+      select: { studentProfileId: true, date: true, status: true },
+    });
+    const previous = new Map(
+      previousRows.map((r) => [`${r.studentProfileId}:${utcDayKey(r.date)}`, r.status]),
+    );
+
     const saved = await prisma.$transaction(
       writableRecords.map((record) => {
         const cid = record.classId ?? bodyClassId!;
@@ -335,6 +348,21 @@ export async function upsertStudentMonthlyAttendance(
         });
       }),
     );
+
+    await notifyNewAbsences(
+      schoolId,
+      saved.map((s) => ({
+        studentProfileId: s.studentProfileId,
+        date: s.date,
+        status: s.status,
+      })),
+      previous,
+    );
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "student-attendance",
+      summary: `Monthly attendance saved: ${saved.length} entries`,
+    });
 
     res.json({
       count: saved.length,
@@ -388,6 +416,17 @@ export async function upsertStudentAttendance(req: Request, res: Response) {
       }
     }
 
+    const previousRows = await prisma.studentAttendance.findMany({
+      where: {
+        date,
+        studentProfileId: { in: records.map((r) => r.studentProfileId) },
+      },
+      select: { studentProfileId: true, status: true },
+    });
+    const previous = new Map(
+      previousRows.map((r) => [`${r.studentProfileId}:${utcDayKey(date)}`, r.status]),
+    );
+
     const saved = await prisma.$transaction(
       records.map((record) =>
         prisma.studentAttendance.upsert({
@@ -417,6 +456,22 @@ export async function upsertStudentAttendance(req: Request, res: Response) {
         }),
       ),
     );
+
+    await notifyNewAbsences(
+      schoolId,
+      saved.map((s) => ({
+        studentProfileId: s.studentProfileId,
+        date: s.date,
+        status: s.status,
+      })),
+      previous,
+    );
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "student-attendance",
+      entityId: classId,
+      summary: `Attendance saved for ${saved.length} students on ${utcDayKey(date)}`,
+    });
 
     res.json({ records: saved });
   } catch (error) {

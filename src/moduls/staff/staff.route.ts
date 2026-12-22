@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   requireAuth,
   requireActiveSubscription,
+  requirePermission,
   requireRoles,
   requireSchoolAccess,
 } from "../../middleware/auth.js";
@@ -19,6 +20,8 @@ import {
   updateStaff,
 } from "./staff.controller.js";
 
+import { bulkCreateStaff } from "./staff-import.controller.js";
+
 const router = Router();
 
 router.use(requireAuth, requireSchoolAccess, requireActiveSubscription);
@@ -28,6 +31,8 @@ router.get(
   requireRoles("ADMIN", "TEACHER", "EMPLOYEE"),
   getMyStaffProfile,
 );
+router.use(requirePermission("staff"));
+router.post("/bulk", requireRoles("ADMIN"), bulkCreateStaff);
 router.get("/", requireRoles("ADMIN"), listStaff);
 router.post("/", requireRoles("ADMIN"), createStaff);
 router.get("/id-cards", requireRoles("ADMIN"), listStaffIdCards);

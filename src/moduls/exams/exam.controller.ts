@@ -8,6 +8,8 @@ import {
 import { badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { getAuthUser, requireSchoolId } from "../../middleware/auth.js";
 import { handleControllerError } from "../auth/auth.controller.js";
+import { notifyResultsPublished } from "../notifications/triggers.js";
+import { recordAudit } from "../../lib/audit.js";
 
 const auditUserSelect = {
   id: true,
@@ -1186,6 +1188,13 @@ export async function saveMarkSheets(req: Request, res: Response) {
       );
     }
 
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "marks",
+      entityId: examinationId,
+      summary: `Saved marks for ${records.length} mark sheets`,
+    });
+
     res.json({ ok: true, updated: records.length });
   } catch (error) {
     handleControllerError(res, error, "Failed to save mark sheets");
@@ -1270,6 +1279,32 @@ export async function publishMarkSheets(req: Request, res: Response) {
       throw badRequest("No mark sheets matched the publish criteria");
     }
 
+    // Students hearing about this exam's results for the first time.
+    let firstTimeStudents: string[] = [];
+    if (publish) {
+      const fresh = await prisma.markSheet.findMany({
+        where: {
+          id: { in: allowed.map((a) => a.id) },
+          isPublished: false,
+          marksObtained: { not: null },
+        },
+        select: { studentProfileId: true },
+      });
+      const candidateIds = [...new Set(fresh.map((f) => f.studentProfileId))];
+      const alreadyPublished = candidateIds.length
+        ? await prisma.markSheet.findMany({
+            where: {
+              examinationId,
+              isPublished: true,
+              studentProfileId: { in: candidateIds },
+            },
+            select: { studentProfileId: true },
+          })
+        : [];
+      const seen = new Set(alreadyPublished.map((a) => a.studentProfileId));
+      firstTimeStudents = candidateIds.filter((id) => !seen.has(id));
+    }
+
     const result = await prisma.markSheet.updateMany({
       where: { id: { in: allowed.map((a) => a.id) } },
       data: publish
@@ -1283,6 +1318,16 @@ export async function publishMarkSheets(req: Request, res: Response) {
             publishedAt: null,
             publishedById: null,
           },
+    });
+
+    if (publish && firstTimeStudents.length > 0) {
+      await notifyResultsPublished(schoolId, examinationId, firstTimeStudents);
+    }
+    await recordAudit(req, {
+      action: publish ? "PUBLISH" : "UNPUBLISH",
+      entity: "marks",
+      entityId: examinationId,
+      summary: `${publish ? "Published" : "Unpublished"} ${result.count} mark sheets`,
     });
 
     res.json({ ok: true, updated: result.count, published: !!publish });

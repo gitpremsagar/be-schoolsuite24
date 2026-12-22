@@ -105,3 +105,38 @@ export async function sendPasswordChangedEmail(email: string): Promise<void> {
     text,
   });
 }
+
+export async function sendParentInviteEmail(opts: {
+  email: string;
+  parentName: string;
+  schoolName: string;
+  childNames: string[];
+  setPasswordUrl: string;
+  ttlDays: number;
+}): Promise<void> {
+  const children = opts.childNames.join(", ");
+  const text = [
+    `Hello ${opts.parentName},`,
+    "",
+    `${opts.schoolName} has created a School Suite parent account for you.`,
+    `You can follow attendance, fees, results and notices for: ${children}.`,
+    "",
+    `Set your password and sign in: ${opts.setPasswordUrl}`,
+    `This link is valid for ${opts.ttlDays} days.`,
+  ].join("\n");
+
+  const html = `
+    <p>Hello ${opts.parentName},</p>
+    <p><strong>${opts.schoolName}</strong> has created a School Suite parent account for you.
+    You can follow attendance, fees, results and notices for: <strong>${children}</strong>.</p>
+    <p><a href="${opts.setPasswordUrl}" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;border-radius:6px;text-decoration:none">Set your password</a></p>
+    <p style="color:#555;font-size:13px">This link is valid for ${opts.ttlDays} days.</p>
+  `;
+
+  await sendMail({
+    to: opts.email,
+    subject: `${opts.schoolName}: your parent account`,
+    text,
+    html,
+  });
+}

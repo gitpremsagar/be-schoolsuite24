@@ -4,6 +4,11 @@ import { prisma } from "../../lib/prisma.js";
 import { badRequest, forbidden, notFound } from "../../lib/errors.js";
 import { getAuthUser, requireSchoolId } from "../../middleware/auth.js";
 import { handleControllerError } from "../auth/auth.controller.js";
+import { Prisma } from "@prisma/client";
+import { recordAudit } from "../../lib/audit.js";
+import { config } from "../../lib/config.js";
+import { sendMail } from "../../lib/mailer.js";
+import { sanitizeReportCardConfig } from "../reports/report-card-config.js";
 
 export async function getMySchool(req: Request, res: Response) {
   try {
@@ -114,7 +119,40 @@ export async function updateMySchool(req: Request, res: Response) {
         body.staffWorkEndTime === null
           ? { staffWorkEndTime: body.staffWorkEndTime as string | null }
           : {}),
+        ...(typeof body.principalName === "string" || body.principalName === null
+          ? { principalName: (body.principalName as string | null) || null }
+          : {}),
+        ...(typeof body.receiptFooter === "string" || body.receiptFooter === null
+          ? { receiptFooter: (body.receiptFooter as string | null) || null }
+          : {}),
+        ...(body.feeReminderDay === null ||
+        (typeof body.feeReminderDay === "number" &&
+          Number.isInteger(body.feeReminderDay) &&
+          body.feeReminderDay >= 1 &&
+          body.feeReminderDay <= 28)
+          ? { feeReminderDay: body.feeReminderDay as number | null }
+          : {}),
+        ...(body.reportCardConfig === null ||
+        (body.reportCardConfig &&
+          typeof body.reportCardConfig === "object" &&
+          !Array.isArray(body.reportCardConfig))
+          ? {
+              reportCardConfig:
+                body.reportCardConfig === null
+                  ? null
+                  : (sanitizeReportCardConfig(
+                      body.reportCardConfig as Record<string, unknown>,
+                    ) as Prisma.InputJsonValue),
+            }
+          : {}),
       },
+    });
+
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "school-settings",
+      entityId: schoolId,
+      summary: "School settings updated",
     });
 
     res.json({ school });
@@ -172,3 +210,187 @@ export async function getSchoolDashboard(req: Request, res: Response) {
 }
 
 void badRequest;
+
+type OnboardingStep = {
+  key: string;
+  label: string;
+  description: string;
+  done: boolean;
+  count: number | null;
+  href: string;
+};
+
+/** Setup checklist shown on the admin dashboard for newly created schools. */
+export async function getOnboarding(req: Request, res: Response) {
+  try {
+    const schoolId = requireSchoolId(req);
+    const [
+      school,
+      currentYear,
+      classes,
+      classesWithFee,
+      subjects,
+      students,
+      staff,
+      timetableSlots,
+      parentLinks,
+      holidays,
+    ] = await Promise.all([
+      prisma.school.findUnique({
+        where: { id: schoolId },
+        select: { logoUrl: true, principalName: true, phone: true, addressLine1: true },
+      }),
+      prisma.academicYear.findFirst({ where: { schoolId, isCurrent: true } }),
+      prisma.class.count({ where: { schoolId } }),
+      prisma.class.count({ where: { schoolId, monthlyFee: { gt: 0 } } }),
+      prisma.subject.count({ where: { schoolId } }),
+      prisma.studentProfile.count({ where: { schoolId } }),
+      prisma.staffProfile.count({ where: { schoolId, staffType: { not: "ADMIN" } } }),
+      prisma.classTimetableSlot.count({ where: { schoolId } }),
+      prisma.parentStudent.count({ where: { schoolId } }),
+      prisma.schoolHoliday.count({ where: { schoolId } }),
+    ]);
+
+    const steps: OnboardingStep[] = [
+      {
+        key: "profile",
+        label: "Complete the school profile",
+        description: "Address, phone, logo and principal name appear on receipts and report cards.",
+        done: Boolean(school?.phone && school?.addressLine1 && school?.principalName),
+        count: null,
+        href: "/dashboard/school/settings",
+      },
+      {
+        key: "academic-year",
+        label: "Set the current academic year",
+        description: "Classes, fees and attendance all belong to an academic year.",
+        done: Boolean(currentYear),
+        count: currentYear ? 1 : 0,
+        href: "/dashboard/school/academic-years",
+      },
+      {
+        key: "classes",
+        label: "Create classes and sections",
+        description: "Add each class with its section for the current year.",
+        done: classes > 0,
+        count: classes,
+        href: "/dashboard/school/classes",
+      },
+      {
+        key: "subjects",
+        label: "Add subjects",
+        description: "Subjects are used for timetables, exams and chapters.",
+        done: subjects > 0,
+        count: subjects,
+        href: "/dashboard/school/subjects",
+      },
+      {
+        key: "staff",
+        label: "Add teachers and staff",
+        description: "Import a spreadsheet or add people one by one.",
+        done: staff > 0,
+        count: staff,
+        href: "/dashboard/school/staff",
+      },
+      {
+        key: "students",
+        label: "Add students",
+        description: "Import your student list from Excel in a few minutes.",
+        done: students > 0,
+        count: students,
+        href: "/dashboard/school/students",
+      },
+      {
+        key: "fees",
+        label: "Set monthly fees per class",
+        description: "Fee dues, receipts and reminders need a monthly fee on each class.",
+        done: classes > 0 && classesWithFee === classes,
+        count: classesWithFee,
+        href: "/dashboard/school/classes",
+      },
+      {
+        key: "timetable",
+        label: "Build class timetables",
+        description: "Parents and students see the weekly timetable in their portal.",
+        done: timetableSlots > 0,
+        count: timetableSlots,
+        href: "/dashboard/school/classes",
+      },
+      {
+        key: "holidays",
+        label: "Declare upcoming holidays",
+        description: "Holidays are excluded from attendance and notify families.",
+        done: holidays > 0,
+        count: holidays,
+        href: "/dashboard/school/attendance/holidays",
+      },
+      {
+        key: "parents",
+        label: "Invite parents to the portal",
+        description: "Create parent logins so families get notices, results and dues alerts.",
+        done: parentLinks > 0,
+        count: parentLinks,
+        href: "/dashboard/school/parents",
+      },
+    ];
+
+    const completed = steps.filter((s) => s.done).length;
+    res.json({ steps, completed, total: steps.length });
+  } catch (error) {
+    handleControllerError(res, error, "Failed to load onboarding checklist");
+  }
+}
+
+/**
+ * Ask the platform to delete the school's data. Requires the admin's password and is
+ * only recorded (audit log + email to support); deletion itself is a manual, verified
+ * process described on the data-deletion page.
+ */
+export async function requestDataDeletion(req: Request, res: Response) {
+  try {
+    const auth = getAuthUser(req);
+    const schoolId = requireSchoolId(req);
+    const { password, reason } = req.body as { password?: string; reason?: string };
+    if (!password) throw badRequest("Your password is required to request deletion");
+
+    const [admin, school] = await Promise.all([
+      prisma.user.findUnique({ where: { id: auth.userId } }),
+      prisma.school.findUnique({ where: { id: schoolId }, select: { name: true, ownerId: true } }),
+    ]);
+    if (!admin || !school) throw notFound("School not found");
+    if (school.ownerId !== admin.id) {
+      throw forbidden("Only the school owner can request data deletion");
+    }
+    if (!(await bcrypt.compare(password, admin.password))) {
+      throw forbidden("Incorrect password");
+    }
+
+    await recordAudit(req, {
+      action: "DELETION_REQUEST",
+      entity: "school",
+      entityId: schoolId,
+      summary: "School data deletion requested",
+      meta: { reason: typeof reason === "string" ? reason.slice(0, 500) : null },
+    });
+
+    if (config.supportEmail) {
+      await sendMail({
+        to: config.supportEmail,
+        subject: `Data deletion request: ${school.name}`,
+        text: [
+          `School: ${school.name} (${schoolId})`,
+          `Requested by: ${admin.name} <${admin.email}>`,
+          `Reason: ${typeof reason === "string" && reason ? reason : "(none given)"}`,
+        ].join("\n"),
+      }).catch((error) => console.error("Failed to email deletion request", error));
+    }
+
+    res.status(202).json({
+      ok: true,
+      message:
+        "Your request has been recorded. The platform team will contact the school owner to verify it before any data is deleted.",
+    });
+  } catch (error) {
+    handleControllerError(res, error, "Failed to record deletion request");
+  }
+}

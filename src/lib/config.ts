@@ -27,6 +27,16 @@ export const config = {
     1,
     Number(process.env.PASSWORD_RESET_TTL_MINUTES ?? 15),
   ),
+  // Web Push (PWA notifications). Generate keys with: npx web-push generate-vapid-keys
+  vapid: {
+    publicKey: process.env.VAPID_PUBLIC_KEY ?? "",
+    privateKey: process.env.VAPID_PRIVATE_KEY ?? "",
+    subject: process.env.VAPID_SUBJECT ?? "mailto:support@schoolsuite24.com",
+  },
+  // Where data-deletion requests are emailed (optional)
+  supportEmail: process.env.SUPPORT_EMAIL ?? "",
+  // Shared secret protecting /cron/* endpoints (Vercel Cron sends it as a Bearer token)
+  cronSecret: process.env.CRON_SECRET ?? "",
   // SMTP (nodemailer). When SMTP_HOST is missing, reset emails are logged instead.
   smtp: {
     host: process.env.SMTP_HOST,

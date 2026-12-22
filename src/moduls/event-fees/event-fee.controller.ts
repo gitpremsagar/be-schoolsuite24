@@ -9,6 +9,7 @@ import { badRequest, notFound } from "../../lib/errors.js";
 import { getAuthUser, requireSchoolId } from "../../middleware/auth.js";
 import { handleControllerError } from "../auth/auth.controller.js";
 import { resolvePaymentTotals } from "../fees/fee.controller.js";
+import { recordAudit } from "../../lib/audit.js";
 
 const auditUserSelect = {
   id: true,
@@ -816,6 +817,14 @@ export async function upsertEventFeePayment(req: Request, res: Response) {
         createdBy: { select: auditUserSelect },
         updatedBy: { select: auditUserSelect },
       },
+    });
+
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "event-fee-payment",
+      entityId: payment.id,
+      summary: `Event fee "${event.name}" ${resolved.status}: paid ${resolved.amountPaid} of ${resolved.feeAmount}`,
+      meta: { studentProfileId, status: resolved.status, amountPaid: resolved.amountPaid },
     });
 
     res.json({

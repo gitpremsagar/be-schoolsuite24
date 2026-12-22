@@ -8,6 +8,7 @@ import {
 import { badRequest, notFound } from "../../lib/errors.js";
 import { getAuthUser, requireSchoolId } from "../../middleware/auth.js";
 import { handleControllerError } from "../auth/auth.controller.js";
+import { recordAudit } from "../../lib/audit.js";
 
 /** Inclusive calendar months between two dates (UTC). */
 export function monthsInRange(
@@ -749,6 +750,20 @@ export async function upsertStudentFeePayment(req: Request, res: Response) {
 
     const payment =
       payments.find((p) => p.year === year && p.month === month) ?? payments[0];
+
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "fee-payment",
+      entityId: payment?.id ?? null,
+      summary: `Fee ${resolved.status} for ${month}/${year}: paid ${resolved.amountPaid} of ${resolved.feeAmount}`,
+      meta: {
+        studentProfileId,
+        status: resolved.status,
+        amountPaid: resolved.amountPaid,
+        feeAmount: resolved.feeAmount,
+        cascadedCount: payments.length,
+      },
+    });
 
     res.json({
       payment: {

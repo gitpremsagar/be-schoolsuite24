@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   requireAuth,
   requireActiveSubscription,
+  requirePermission,
   requireRoles,
   requireSchoolAccess,
 } from "../../middleware/auth.js";
@@ -21,6 +22,7 @@ const router = Router();
 router.use(requireAuth, requireSchoolAccess, requireActiveSubscription);
 
 router.get("/me", requireRoles("STUDENT"), getMyStudentProfile);
+router.use(requirePermission("students"));
 router.get("/", requireRoles("ADMIN", "TEACHER"), listStudents);
 router.post("/bulk", requireRoles("ADMIN"), bulkCreateStudents);
 router.post("/", requireRoles("ADMIN"), createStudent);

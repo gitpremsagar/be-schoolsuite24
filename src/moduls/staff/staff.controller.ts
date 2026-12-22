@@ -8,6 +8,8 @@ import { getAuthUser, requireSchoolId } from "../../middleware/auth.js";
 import { handleControllerError } from "../auth/auth.controller.js";
 import { bumpTokenVersion } from "../auth/token-version.js";
 import { param } from "../../lib/params.js";
+import { normalizePermissions } from "../../lib/permissions.js";
+import { recordAudit } from "../../lib/audit.js";
 
 export function newIdCardSecret() {
   return randomBytes(24).toString("base64url");
@@ -75,6 +77,25 @@ function minutesFromHhMm(value: string): number {
   return h * 60 + m;
 }
 
+/** Owner, or an ADMIN with no explicit permission list, has unrestricted access. */
+async function callerHasFullAccess(
+  userId: string,
+  schoolId: string,
+): Promise<boolean> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { permissions: true, role: true },
+  });
+  if (!user) return false;
+  if (user.role === "SUPER_ADMIN") return true;
+  if (user.permissions.length === 0) return true;
+  const school = await prisma.school.findUnique({
+    where: { id: schoolId },
+    select: { ownerId: true },
+  });
+  return school?.ownerId === userId;
+}
+
 const staffInclude = {
   user: {
     select: {
@@ -84,6 +105,7 @@ const staffInclude = {
       phone: true,
       role: true,
       isActive: true,
+      permissions: true,
     },
   },
   classAssignments: {
@@ -146,12 +168,14 @@ export async function createStaff(req: Request, res: Response) {
       isCurrentlyWorking,
       expectedPunchInTime,
       expectedPunchOutTime,
+      permissions,
     } = req.body as {
+      permissions?: string[];
       email?: string;
       password?: string;
       name?: string;
       phone?: string;
-      staffType?: "TEACHER" | "EMPLOYEE";
+      staffType?: "TEACHER" | "EMPLOYEE" | "ADMIN";
       employeeCode?: string;
       designation?: string;
       department?: string;
@@ -167,8 +191,21 @@ export async function createStaff(req: Request, res: Response) {
         "email, password, name, staffType, and employeeCode are required",
       );
     }
-    if (staffType !== "TEACHER" && staffType !== "EMPLOYEE") {
-      throw badRequest("staffType must be TEACHER or EMPLOYEE");
+    if (
+      staffType !== "TEACHER" &&
+      staffType !== "EMPLOYEE" &&
+      staffType !== "ADMIN"
+    ) {
+      throw badRequest("staffType must be TEACHER, EMPLOYEE or ADMIN");
+    }
+    const grantedPermissions = normalizePermissions(permissions);
+    if (staffType === "ADMIN") {
+      if (!(await callerHasFullAccess(getAuthUser(req).userId, schoolId))) {
+        throw forbidden("Only a full-access admin can create sub-admins");
+      }
+      if (grantedPermissions.length === 0) {
+        throw badRequest("Sub-admins need at least one permission");
+      }
     }
     if (password.length < 8) {
       throw badRequest("Password must be at least 8 characters");
@@ -211,6 +248,7 @@ export async function createStaff(req: Request, res: Response) {
           role,
           schoolId,
           isActive: true,
+          ...(staffType === "ADMIN" ? { permissions: grantedPermissions } : {}),
         },
       });
 
@@ -237,6 +275,13 @@ export async function createStaff(req: Request, res: Response) {
     });
 
     const { password: _p, ...safeUser } = result.user;
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "staff",
+      entityId: result.profile.id,
+      summary: `${staffType} created: ${result.user.name}`,
+      meta: staffType === "ADMIN" ? { permissions: grantedPermissions } : null,
+    });
     res.status(201).json({
       staff: {
         ...omitIdCardSecret(result.profile),
@@ -289,7 +334,9 @@ export async function updateStaff(req: Request, res: Response) {
       expectedPunchOutTime,
       isActive,
       canScanStaffIdCards,
+      permissions,
     } = req.body as {
+      permissions?: string[];
       email?: string;
       password?: string;
       adminPassword?: string;
@@ -415,6 +462,25 @@ export async function updateStaff(req: Request, res: Response) {
         ? staffType
         : undefined;
 
+    let nextPermissions: string[] | undefined;
+    if (permissions !== undefined) {
+      if (existing.user.role !== "ADMIN") {
+        throw badRequest("Permissions apply to admin accounts only");
+      }
+      if (existing.school.ownerId === existing.userId) {
+        throw badRequest("The school owner always has full access");
+      }
+      if (!(await callerHasFullAccess(auth.userId, schoolId))) {
+        throw forbidden("Only a full-access admin can change permissions");
+      }
+      nextPermissions = normalizePermissions(permissions);
+      if (nextPermissions.length === 0) {
+        throw badRequest(
+          "Select at least one permission (an empty list would grant full access)",
+        );
+      }
+    }
+
     const result = await prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: existing.userId },
@@ -423,6 +489,7 @@ export async function updateStaff(req: Request, res: Response) {
           ...(typeof email === "string" ? { email } : {}),
           ...(phone !== undefined ? { phone: phone || null } : {}),
           ...(role ? { role } : {}),
+          ...(nextPermissions ? { permissions: nextPermissions } : {}),
           ...(typeof isActive === "boolean" ? { isActive } : {}),
           ...(hashedPassword ? { password: hashedPassword } : {}),
         },
@@ -468,6 +535,14 @@ export async function updateStaff(req: Request, res: Response) {
     if (hashedPassword) {
       await bumpTokenVersion(existing.userId);
     }
+
+    await recordAudit(req, {
+      action: "UPDATE",
+      entity: "staff",
+      entityId: id,
+      summary: `Staff updated: ${existing.user.name}`,
+      meta: nextPermissions ? { permissions: nextPermissions } : null,
+    });
 
     res.json({ staff: omitIdCardSecret(result) });
   } catch (error) {

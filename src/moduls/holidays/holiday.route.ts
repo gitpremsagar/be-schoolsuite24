@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   requireAuth,
   requireActiveSubscription,
+  requirePermission,
   requireRoles,
   requireSchoolAccess,
 } from "../../middleware/auth.js";
@@ -18,6 +19,7 @@ router.use(
   requireSchoolAccess,
   requireActiveSubscription,
   requireRoles("ADMIN"),
+  requirePermission("attendance"),
 );
 
 router.get("/", listHolidays);

@@ -13,6 +13,31 @@ enum UserRole {
   TEACHER
   EMPLOYEE
   STUDENT
+  PARENT
+}
+
+enum NoticeAudience {
+  SCHOOL
+  CLASSES
+}
+
+enum CertificateType {
+  TRANSFER
+  BONAFIDE
+  CHARACTER
+}
+
+enum AdmissionStatus {
+  ENQUIRY
+  APPLIED
+  ACCEPTED
+  ENROLLED
+  REJECTED
+}
+
+enum HomeworkKind {
+  HOMEWORK
+  DIARY
 }
 
 enum AttendanceStatus {
@@ -79,11 +104,22 @@ model User {
   phone    String?
   role     UserRole
 
-  schoolId String? @db.ObjectId
-  school   School? @relation("SchoolUsers", fields: [schoolId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  isActive Boolean @default(true)
+  schoolId     String? @db.ObjectId
+  school       School? @relation("SchoolUsers", fields: [schoolId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  isActive     Boolean @default(true)
   /// Bumped whenever credentials change; tokens carrying an older version are rejected.
-  tokenVersion Int @default(0)
+  tokenVersion Int     @default(0)
+
+  /// Fine-grained access for sub-admins (e.g. "fees", "students"). An empty list on an
+  /// ADMIN means full access (legacy / school owner). See middleware requirePermission.
+  permissions String[] @default([])
+  /// Notification channel preferences
+  notifyEmail Boolean  @default(true)
+  notifyPush  Boolean  @default(true)
+
+  parentLinks       ParentStudent[]    @relation("ParentUser")
+  notifications     Notification[]
+  pushSubscriptions PushSubscription[]
 
   ownedSchools             School[]             @relation("SchoolOwner")
   studentProfile           StudentProfile?
@@ -115,11 +151,11 @@ model User {
 /// Single-use, short-lived token emailed to a user who forgot their password.
 /// Only a SHA-256 hash of the raw token is stored.
 model PasswordResetToken {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId    String   @db.ObjectId
-  tokenHash String   @unique
-  expiresAt DateTime
-  usedAt    DateTime?
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String    @db.ObjectId
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
   /// Client IP that requested the reset, for auditing
   requestedIp String?
 
@@ -132,19 +168,19 @@ model PasswordResetToken {
 }
 
 model School {
-  id              String  @id @default(auto()) @map("_id") @db.ObjectId
-  name            String
-  code            String? @unique
-  email           String?
-  phone           String?
-  addressLine1    String?
-  addressLine2    String?
-  city            String?
-  state           String?
-  country         String?
-  postalCode      String?
-  logoUrl         String?
-  establishedYear Int?
+  id                   String  @id @default(auto()) @map("_id") @db.ObjectId
+  name                 String
+  code                 String? @unique
+  email                String?
+  phone                String?
+  addressLine1         String?
+  addressLine2         String?
+  city                 String?
+  state                String?
+  country              String?
+  postalCode           String?
+  logoUrl              String?
+  establishedYear      Int?
   /// When false, Saturday is not a teaching day (Sunday is always a holiday)
   saturdayIsWorkingDay Boolean @default(true)
 
@@ -153,10 +189,19 @@ model School {
   staffWorkStartTime String?
   staffWorkEndTime   String?
 
+  /// Principal / signatory name printed on report cards and certificates
+  principalName    String?
+  /// Footer line printed on fee receipts
+  receiptFooter    String?
+  /// Day of month (1-28) when automatic fee reminders go out; null disables them
+  feeReminderDay   Int?
+  /// Report card template: { showRank, showGrade, showAttendance, footerNote, gradeScale: [{ min, grade }] }
+  reportCardConfig Json?
+
   ownerId String @db.ObjectId
   owner   User   @relation("SchoolOwner", fields: [ownerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
-  users              User[]              @relation("SchoolUsers")
+  users              User[]               @relation("SchoolUsers")
   academicYears      AcademicYear[]
   classes            Class[]
   subjects           Subject[]
@@ -331,21 +376,21 @@ model Class {
 
   classTeacherId String? @db.ObjectId
 
-  school       School              @relation(fields: [schoolId], references: [id])
-  academicYear AcademicYear        @relation(fields: [academicYearId], references: [id])
-  classTeacher User?               @relation("ClassHomeroomTeacher", fields: [classTeacherId], references: [id])
-  teachers         ClassTeacher[]
-  classSubjects    ClassSubject[]
-  chapters         Chapter[]
-  timetableSlots   ClassTimetableSlot[]
-  enrollments         Enrollment[]
-  attendances         StudentAttendance[]
-  feePayments         StudentFeePayment[]
-  eventFeeClasses     EventFeeClass[]
-  eventFeePayments    EventFeePayment[]
-  examinationClasses  ExaminationClass[]
-  examinationPapers   ExaminationPaper[]
-  markSheets          MarkSheet[]
+  school             School               @relation(fields: [schoolId], references: [id])
+  academicYear       AcademicYear         @relation(fields: [academicYearId], references: [id])
+  classTeacher       User?                @relation("ClassHomeroomTeacher", fields: [classTeacherId], references: [id])
+  teachers           ClassTeacher[]
+  classSubjects      ClassSubject[]
+  chapters           Chapter[]
+  timetableSlots     ClassTimetableSlot[]
+  enrollments        Enrollment[]
+  attendances        StudentAttendance[]
+  feePayments        StudentFeePayment[]
+  eventFeeClasses    EventFeeClass[]
+  eventFeePayments   EventFeePayment[]
+  examinationClasses ExaminationClass[]
+  examinationPapers  ExaminationPaper[]
+  markSheets         MarkSheet[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -419,21 +464,21 @@ model ClassSubject {
 
 /// A chapter belongs to one subject within one class (class-subject pair).
 model Chapter {
-  id        String @id @default(auto()) @map("_id") @db.ObjectId
-  schoolId  String @db.ObjectId
-  classId   String @db.ObjectId
-  subjectId String @db.ObjectId
-  title     String
+  id                 String    @id @default(auto()) @map("_id") @db.ObjectId
+  schoolId           String    @db.ObjectId
+  classId            String    @db.ObjectId
+  subjectId          String    @db.ObjectId
+  title              String
   /// Chapter body stored as plain text
-  content   String @default("")
+  content            String    @default("")
   /// End-of-chapter exercise stored as plain text
-  exercise  String @default("")
+  exercise           String    @default("")
   /// Structured answer key: [{ question, answer, explanation, source }]
-  answers   Json?
+  answers            Json?
   /// True when content/exercise changed after answers were generated
   answersStale       Boolean   @default(false)
   answersGeneratedAt DateTime?
-  order     Int    @default(0)
+  order              Int       @default(0)
 
   school  School  @relation(fields: [schoolId], references: [id])
   class   Class   @relation(fields: [classId], references: [id])
@@ -447,25 +492,25 @@ model Chapter {
 }
 
 model StudentProfile {
-  id               String    @id @default(auto()) @map("_id") @db.ObjectId
-  userId           String    @unique @db.ObjectId
-  schoolId         String    @db.ObjectId
-  admissionNumber  String
-  rollNumber       String?
-  dateOfBirth      DateTime?
-  gender           String?
-  fatherName       String?
-  motherName       String?
-  guardianName     String?
-  guardianPhone    String?
-  guardianEmail    String?
+  id                  String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId              String    @unique @db.ObjectId
+  schoolId            String    @db.ObjectId
+  admissionNumber     String
+  rollNumber          String?
+  dateOfBirth         DateTime?
+  gender              String?
+  fatherName          String?
+  motherName          String?
+  guardianName        String?
+  guardianPhone       String?
+  guardianEmail       String?
   permanentAddress    String?
   currentAddress      String?
   address             String?
   bloodGroup          String?
   joiningDate         DateTime?
   leavingDate         DateTime?
-  isCurrentlyStudying Boolean  @default(true)
+  isCurrentlyStudying Boolean   @default(true)
 
   user             User                @relation(fields: [userId], references: [id])
   school           School              @relation(fields: [schoolId], references: [id])
@@ -474,6 +519,7 @@ model StudentProfile {
   feePayments      StudentFeePayment[]
   eventFeePayments EventFeePayment[]
   markSheets       MarkSheet[]
+  parentLinks      ParentStudent[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -483,28 +529,28 @@ model StudentProfile {
 }
 
 model StaffProfile {
-  id               String    @id @default(auto()) @map("_id") @db.ObjectId
-  userId           String    @unique @db.ObjectId
-  schoolId         String    @db.ObjectId
-  staffType        StaffType
-  employeeCode     String
-  designation         String?
-  department          String?
-  joiningDate         DateTime?
-  leavingDate         DateTime?
-  isCurrentlyWorking  Boolean   @default(true)
+  id                   String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId               String    @unique @db.ObjectId
+  schoolId             String    @db.ObjectId
+  staffType            StaffType
+  employeeCode         String
+  designation          String?
+  department           String?
+  joiningDate          DateTime?
+  leavingDate          DateTime?
+  isCurrentlyWorking   Boolean   @default(true)
   /// Expected daily punch-in time as HH:mm (local school time)
   expectedPunchInTime  String?
   /// Expected daily punch-out time as HH:mm (local school time)
   expectedPunchOutTime String?
-  dateOfBirth         DateTime?
-  address             String?
-  emergencyContact    String?
+  dateOfBirth          DateTime?
+  address              String?
+  emergencyContact     String?
   /// Secret encoded in this staff member's ID-card QR, scanned by an admin.
-  idCardSecret        String?   @unique
-  idCardRotatedAt     DateTime?
+  idCardSecret         String?   @unique
+  idCardRotatedAt      DateTime?
   /// When true, this staff member may scan other staff ID cards to punch them.
-  canScanStaffIdCards Boolean   @default(false)
+  canScanStaffIdCards  Boolean   @default(false)
 
   user             User              @relation(fields: [userId], references: [id])
   school           School            @relation(fields: [schoolId], references: [id])
@@ -644,21 +690,24 @@ model GradeFee {
 }
 
 model StudentFeePayment {
-  id               String    @id @default(auto()) @map("_id") @db.ObjectId
-  schoolId         String    @db.ObjectId
-  academicYearId   String    @db.ObjectId
-  studentProfileId String    @db.ObjectId
-  classId          String    @db.ObjectId
-  year             Int
-  month            Int
-  status           FeeStatus
-  amountDue        Float
-  amountPaid       Float     @default(0)
-  paidAt           DateTime?
-  notes            String?
-  hasPhysicalReceipt Boolean @default(false)
-  createdById      String    @db.ObjectId
-  updatedById      String    @db.ObjectId
+  id                 String    @id @default(auto()) @map("_id") @db.ObjectId
+  schoolId           String    @db.ObjectId
+  academicYearId     String    @db.ObjectId
+  studentProfileId   String    @db.ObjectId
+  classId            String    @db.ObjectId
+  year               Int
+  month              Int
+  status             FeeStatus
+  amountDue          Float
+  amountPaid         Float     @default(0)
+  paidAt             DateTime?
+  notes              String?
+  hasPhysicalReceipt Boolean   @default(false)
+  /// Sequential per-school receipt number, assigned the first time a receipt is issued
+  receiptNumber      Int?
+  receiptIssuedAt    DateTime?
+  createdById        String    @db.ObjectId
+  updatedById        String    @db.ObjectId
 
   school         School         @relation(fields: [schoolId], references: [id])
   academicYear   AcademicYear   @relation(fields: [academicYearId], references: [id])
@@ -707,10 +756,10 @@ model EventFee {
   createdById    String        @db.ObjectId
   updatedById    String        @db.ObjectId
 
-  school       School           @relation(fields: [schoolId], references: [id])
-  academicYear AcademicYear     @relation(fields: [academicYearId], references: [id])
-  createdBy    User             @relation("EventFeeCreatedBy", fields: [createdById], references: [id])
-  updatedBy    User             @relation("EventFeeUpdatedBy", fields: [updatedById], references: [id])
+  school       School            @relation(fields: [schoolId], references: [id])
+  academicYear AcademicYear      @relation(fields: [academicYearId], references: [id])
+  createdBy    User              @relation("EventFeeCreatedBy", fields: [createdById], references: [id])
+  updatedBy    User              @relation("EventFeeUpdatedBy", fields: [updatedById], references: [id])
   classes      EventFeeClass[]
   payments     EventFeePayment[]
 
@@ -747,6 +796,8 @@ model EventFeePayment {
   amountPaid       Float     @default(0)
   paidAt           DateTime?
   notes            String?
+  receiptNumber    Int?
+  receiptIssuedAt  DateTime?
   createdById      String    @db.ObjectId
   updatedById      String    @db.ObjectId
 
@@ -776,10 +827,10 @@ model Examination {
   createdById    String    @db.ObjectId
   updatedById    String    @db.ObjectId
 
-  school       School              @relation(fields: [schoolId], references: [id])
-  academicYear AcademicYear        @relation(fields: [academicYearId], references: [id])
-  createdBy    User                @relation("ExaminationCreatedBy", fields: [createdById], references: [id])
-  updatedBy    User                @relation("ExaminationUpdatedBy", fields: [updatedById], references: [id])
+  school       School             @relation(fields: [schoolId], references: [id])
+  academicYear AcademicYear       @relation(fields: [academicYearId], references: [id])
+  createdBy    User               @relation("ExaminationCreatedBy", fields: [createdById], references: [id])
+  updatedBy    User               @relation("ExaminationUpdatedBy", fields: [updatedById], references: [id])
   classes      ExaminationClass[]
   papers       ExaminationPaper[]
   markSheets   MarkSheet[]
@@ -846,14 +897,14 @@ model MarkSheet {
   publishedAt      DateTime?
   publishedById    String?   @db.ObjectId
 
-  school         School         @relation(fields: [schoolId], references: [id])
-  examination    Examination    @relation(fields: [examinationId], references: [id])
+  school         School           @relation(fields: [schoolId], references: [id])
+  examination    Examination      @relation(fields: [examinationId], references: [id])
   paper          ExaminationPaper @relation(fields: [paperId], references: [id])
-  class          Class          @relation(fields: [classId], references: [id])
-  subject        Subject        @relation(fields: [subjectId], references: [id])
-  studentProfile StudentProfile @relation(fields: [studentProfileId], references: [id])
-  markedBy       User?          @relation("MarkSheetMarkedBy", fields: [markedById], references: [id])
-  publishedBy    User?          @relation("MarkSheetPublishedBy", fields: [publishedById], references: [id])
+  class          Class            @relation(fields: [classId], references: [id])
+  subject        Subject          @relation(fields: [subjectId], references: [id])
+  studentProfile StudentProfile   @relation(fields: [studentProfileId], references: [id])
+  markedBy       User?            @relation("MarkSheetMarkedBy", fields: [markedById], references: [id])
+  publishedBy    User?            @relation("MarkSheetPublishedBy", fields: [publishedById], references: [id])
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -864,4 +915,198 @@ model MarkSheet {
   @@index([studentProfileId])
   @@index([classId, subjectId])
   @@index([isPublished])
+}
+
+// ---------------------------------------------------------------------------
+// Parent portal, notifications, notices
+// ---------------------------------------------------------------------------
+
+/// Links a PARENT user to one or more students (siblings share one parent login).
+model ParentStudent {
+  id               String  @id @default(auto()) @map("_id") @db.ObjectId
+  schoolId         String  @db.ObjectId
+  parentUserId     String  @db.ObjectId
+  studentProfileId String  @db.ObjectId
+  relation         String?
+
+  parentUser     User           @relation("ParentUser", fields: [parentUserId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  studentProfile StudentProfile @relation(fields: [studentProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([parentUserId, studentProfileId])
+  @@index([schoolId])
+  @@index([studentProfileId])
+}
+
+model Notification {
+  id       String    @id @default(auto()) @map("_id") @db.ObjectId
+  schoolId String?   @db.ObjectId
+  userId   String    @db.ObjectId
+  /// e.g. ABSENT, RESULT, FEE_DUE, NOTICE, HOLIDAY, HOMEWORK
+  type     String
+  title    String
+  body     String
+  link     String?
+  readAt   DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+}
+
+/// Browser Web Push subscription (PWA) for a user.
+model PushSubscription {
+  id        String  @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String  @db.ObjectId
+  endpoint  String  @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Notice {
+  id            String         @id @default(auto()) @map("_id") @db.ObjectId
+  schoolId      String         @db.ObjectId
+  title         String
+  body          String
+  audience      NoticeAudience @default(SCHOOL)
+  /// Populated when audience = CLASSES
+  classIds      String[]       @db.ObjectId
+  isPinned      Boolean        @default(false)
+  expiresAt     DateTime?
+  createdById   String         @db.ObjectId
+  createdByName String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([schoolId, createdAt])
+}
+
+/// Per-school atomic counters (receipt numbers, certificate serials, ...).
+model SchoolCounter {
+  id       String @id @default(auto()) @map("_id") @db.ObjectId
+  schoolId String @db.ObjectId
+  key      String
+  value    Int    @default(0)
+
+  @@unique([schoolId, key])
+}
+
+// ---------------------------------------------------------------------------
+// Documents and paperwork
+// ---------------------------------------------------------------------------
+
+/// Free-text teacher remark printed on a student's report card for one exam.
+model ReportCardRemark {
+  id               String @id @default(auto()) @map("_id") @db.ObjectId
+  schoolId         String @db.ObjectId
+  examinationId    String @db.ObjectId
+  studentProfileId String @db.ObjectId
+  remarks          String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([examinationId, studentProfileId])
+  @@index([schoolId])
+}
+
+model Certificate {
+  id               String          @id @default(auto()) @map("_id") @db.ObjectId
+  schoolId         String          @db.ObjectId
+  studentProfileId String          @db.ObjectId
+  type             CertificateType
+  serialNumber     Int
+  issuedOn         DateTime        @default(now())
+  /// Free-form details: { reason, conduct, lastClass, remarks, ... }
+  data             Json?
+  issuedById       String          @db.ObjectId
+
+  createdAt DateTime @default(now())
+
+  @@unique([schoolId, type, serialNumber])
+  @@index([schoolId, studentProfileId])
+}
+
+model Admission {
+  id                String          @id @default(auto()) @map("_id") @db.ObjectId
+  schoolId          String          @db.ObjectId
+  status            AdmissionStatus @default(ENQUIRY)
+  studentName       String
+  dateOfBirth       DateTime?
+  gender            String?
+  appliedClassLevel String?
+  previousSchool    String?
+  fatherName        String?
+  motherName        String?
+  guardianName      String?
+  guardianPhone     String?
+  guardianEmail     String?
+  address           String?
+  notes             String?
+  /// Set once the application is converted to an enrolled student
+  studentProfileId  String?         @db.ObjectId
+  source            String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([schoolId, status])
+  @@index([schoolId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Trust, audit and daily school life
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id       String  @id @default(auto()) @map("_id") @db.ObjectId
+  schoolId String? @db.ObjectId
+  userId   String? @db.ObjectId
+  userName String?
+  userRole String?
+  /// CREATE | UPDATE | DELETE | PUBLISH | ...
+  action   String
+  /// student | fee | marks | attendance | ...
+  entity   String
+  entityId String?
+  summary  String?
+  meta     Json?
+  ip       String?
+
+  createdAt DateTime @default(now())
+
+  @@index([schoolId, createdAt])
+  @@index([schoolId, entity])
+}
+
+/// Homework assignments and daily diary notes posted by teachers for a class.
+model Homework {
+  id            String       @id @default(auto()) @map("_id") @db.ObjectId
+  schoolId      String       @db.ObjectId
+  classId       String       @db.ObjectId
+  subjectId     String?      @db.ObjectId
+  kind          HomeworkKind @default(HOMEWORK)
+  title         String
+  description   String
+  dueDate       DateTime?
+  createdById   String       @db.ObjectId
+  createdByName String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([schoolId, classId, createdAt])
 }

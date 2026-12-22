@@ -6,6 +6,8 @@ import { handleControllerError } from "../auth/auth.controller.js";
 import { param } from "../../lib/params.js";
 import { toUtcDay, utcDayKey, utcMonthRange } from "../../lib/dates.js";
 import { isUtcSunday } from "../../lib/holidays.js";
+import { notifyHoliday } from "../notifications/triggers.js";
+import { recordAudit } from "../../lib/audit.js";
 
 function parseYearMonth(req: Request): { year: number; month: number } {
   const year = Number(req.query.year);
@@ -98,6 +100,14 @@ export async function createHoliday(req: Request, res: Response) {
       include: {
         createdBy: { select: { id: true, name: true, email: true } },
       },
+    });
+
+    await notifyHoliday(schoolId, holiday.date, holiday.name);
+    await recordAudit(req, {
+      action: "CREATE",
+      entity: "holiday",
+      entityId: holiday.id,
+      summary: `Holiday declared for ${utcDayKey(holiday.date)}`,
     });
 
     res.status(201).json({

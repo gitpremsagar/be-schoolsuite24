@@ -5,6 +5,7 @@ import { prisma } from "../../lib/prisma.js";
 import { config } from "../../lib/config.js";
 import { addDays } from "../../lib/dates.js";
 import { AppError, badRequest, conflict } from "../../lib/errors.js";
+import { isRateLimited } from "../../lib/rate-limit.js";
 import { verifyRefreshToken } from "./token.js";
 import { issueTokens, clearRefreshCookie } from "./session.js";
 
@@ -167,7 +168,24 @@ export async function login(req: Request, res: Response) {
       throw badRequest("Email and password are required");
     }
 
-    const user = await prisma.user.findUnique({ where: { email } });
+    const ip = req.ip ?? req.socket.remoteAddress ?? "unknown";
+    if (
+      isRateLimited(`login:ip:${ip}`, 60, 15 * 60 * 1000) ||
+      isRateLimited(`login:id:${String(email).trim().toLowerCase()}`, 20, 15 * 60 * 1000)
+    ) {
+      throw new AppError(429, "Too many sign-in attempts. Please wait a few minutes and try again.");
+    }
+
+    let user = await prisma.user.findUnique({ where: { email } });
+    // Parents without an email sign in with their phone number.
+    if (!user && !email.includes("@")) {
+      const phoneKey = email.replace(/\D/g, "").slice(-10);
+      if (phoneKey.length >= 8) {
+        user = await prisma.user.findUnique({
+          where: { email: `p${phoneKey}@parents.schoolsuite.local` },
+        });
+      }
+    }
     if (!user || !user.isActive) {
       res.status(401).json({ error: "Invalid email or password" });
       return;

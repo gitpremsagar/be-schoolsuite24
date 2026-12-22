@@ -18,10 +18,25 @@ import feeRoutes from "./moduls/fees/fee.route.js";
 import eventFeeRoutes from "./moduls/event-fees/event-fee.route.js";
 import holidayRoutes from "./moduls/holidays/holiday.route.js";
 import examRoutes from "./moduls/exams/exam.route.js";
+import notificationRoutes from "./moduls/notifications/notification.route.js";
+import portalRoutes from "./moduls/parent/portal.route.js";
+import parentAdminRoutes from "./moduls/parent/parent-admin.route.js";
+import noticeRoutes from "./moduls/notices/notice.route.js";
+import reportRoutes from "./moduls/reports/report.route.js";
+import certificateRoutes from "./moduls/certificates/certificate.route.js";
+import admissionRoutes from "./moduls/admissions/admission.route.js";
+import publicRoutes from "./moduls/public/public.route.js";
+import cronRoutes from "./moduls/cron/cron.route.js";
+import auditRoutes from "./moduls/audit/audit.route.js";
+import homeworkRoutes from "./moduls/homework/homework.route.js";
+import exportRoutes from "./moduls/exports/export.route.js";
 import { AppError } from "./lib/errors.js";
 import { config } from "./lib/config.js";
 
 const app = express();
+
+// Behind Vercel/proxies: needed so req.ip (rate limiting) is the real client address.
+app.set("trust proxy", 1);
 
 app.use(
   cors({
@@ -29,7 +44,8 @@ app.use(
     credentials: true,
   }),
 );
-app.use(express.json());
+// Bulk imports (hundreds of students) exceed the 100kb default.
+app.use(express.json({ limit: "2mb" }));
 app.use(cookieParser());
 
 app.get("/health", (_req, res) => {
@@ -59,6 +75,18 @@ app.use("/event-fees", eventFeeRoutes);
 app.use("/holidays", holidayRoutes);
 app.use("/exams", examRoutes);
 app.use("/users", userRoutes);
+app.use("/notifications", notificationRoutes);
+app.use("/portal", portalRoutes);
+app.use("/parents", parentAdminRoutes);
+app.use("/notices", noticeRoutes);
+app.use("/reports", reportRoutes);
+app.use("/certificates", certificateRoutes);
+app.use("/admissions", admissionRoutes);
+app.use("/public", publicRoutes);
+app.use("/cron", cronRoutes);
+app.use("/audit", auditRoutes);
+app.use("/homework", homeworkRoutes);
+app.use("/exports", exportRoutes);
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof AppError) {

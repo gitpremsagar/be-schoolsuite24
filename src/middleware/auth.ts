@@ -3,6 +3,7 @@ import type { UserRole } from "@prisma/client";
 import { verifyAccessToken } from "../moduls/auth/token.js";
 import { prisma } from "../lib/prisma.js";
 import { AppError, forbidden, unauthorized } from "../lib/errors.js";
+import type { PermissionKey } from "../lib/permissions.js";
 
 export type AuthUser = {
   userId: string;
@@ -79,6 +80,53 @@ export function requireRoles(...roles: UserRole[]) {
       return;
     }
     next();
+  };
+}
+
+/**
+ * Restrict sub-admins to the areas they were granted. Only affects ADMIN users:
+ * the school owner and admins with no explicit permissions keep full access,
+ * and other roles are already limited by requireRoles.
+ */
+export function requirePermission(key: PermissionKey) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const auth = req.user;
+      if (!auth) {
+        res.status(401).json({ error: "Unauthorized" });
+        return;
+      }
+      if (auth.role !== "ADMIN") {
+        next();
+        return;
+      }
+      const user = await prisma.user.findUnique({
+        where: { id: auth.userId },
+        select: { permissions: true, schoolId: true },
+      });
+      const permissions = user?.permissions ?? [];
+      if (permissions.length === 0 || permissions.includes(key)) {
+        next();
+        return;
+      }
+      if (user?.schoolId) {
+        const school = await prisma.school.findUnique({
+          where: { id: user.schoolId },
+          select: { ownerId: true },
+        });
+        if (school?.ownerId === auth.userId) {
+          next();
+          return;
+        }
+      }
+      res.status(403).json({
+        error: "You do not have permission to access this area",
+        code: "PERMISSION_DENIED",
+      });
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: "Failed to verify permissions" });
+    }
   };
 }
 
